@@ -21,6 +21,7 @@ pub mod billing;
 pub mod error;
 pub mod events;
 pub mod failover;
+pub mod host;
 pub mod network;
 pub mod node;
 pub mod peer;

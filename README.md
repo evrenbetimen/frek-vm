@@ -1,14 +1,16 @@
-# PeerVPS
+# Frek VM
 
 Decentralized, agent-native compute network: anyone can rent out spare CPU/GPU/NPU capacity as
 hardware-isolated MicroVMs, and humans or autonomous AI agents can find, deploy, scale and pay for them
 programmatically. A ZeroTier-style encrypted P2P overlay connects clients straight to their guests.
 
+The repository, crates and CLI keep the internal `peer-vps` / `peervps-*` names.
+
 This repository is the monorepo scaffold: a Rust node engine, a CLI/headless node for agents, and a
 Tauri v2 desktop dashboard (React 19 + TypeScript + Tailwind CSS 4).
 
 ```
-peer-vps/
+frek-vm/
 ├── Cargo.toml                    Rust workspace (lints: unsafe denied, clippy::all)
 ├── crates/
 │   ├── peervps-core/             Node engine (library)
@@ -22,10 +24,14 @@ peer-vps/
 │   │       └── node.rs           façade wiring everything together
 │   └── peervps-cli/              `peervps` CLI + `peervps serve` headless node
 ├── proto/peervps/v1/node.proto   gRPC contract mirroring the REST API
-└── apps/desktop/                 Tauri v2 app
-    ├── src/                      React UI: Host, Console (+ xterm), Wallet, Failover topology
-    │   └── bridge/               typed `invoke` wrappers + 60 fps event store
-    └── src-tauri/                commands, event pump, metrics sampler, failover demo topology
+└── apps/
+    ├── desktop/                  Tauri v2 app (being retired in favour of apps/flutter)
+    │   ├── src/                  React UI: Host, Console (+ xterm), Wallet, Failover topology
+    │   └── src-tauri/            commands, event pump, metrics sampler, failover demo topology
+    └── flutter/                  Flutter client for macOS, Windows, Linux, iOS and Android
+        ├── lib/core/             API client, SSE live state, models, pairing, formatting
+        ├── lib/views/            Host, Console (+ serial terminal), Wallet, Failover, Peers
+        └── docs/design.md        architecture + Tauri command → Flutter path map
 ```
 
 ## The desktop app
@@ -39,6 +45,25 @@ opens the same UI in a browser at http://localhost:1420 against mock data. Scree
 | **Wallet** | **Failover** |
 | ![Wallet](docs/screenshots/wallet.png) | ![Failover topology](docs/screenshots/failover.png) |
 
+## The Frek VM client
+
+[`apps/flutter`](apps/flutter) is **Frek VM**, the cross-platform client (macOS, Windows, Linux,
+iOS, Android). It is a pure client of the node's REST `/v1` API and the
+`/v1/events` server-sent-event stream — no FFI, no embedded engine:
+
+```bash
+cargo run -p peervps-cli -- serve --hypervisor qemu   # the node
+cd apps/flutter && flutter run -d macos               # the dashboard
+```
+
+Desktop builds expose the provider dashboard (host allocation, telemetry, guest
+images, failover controls); phone builds are renter clients (offers, deploy,
+scale to zero, terminate, serial console, access info, wallet, peers). Remote
+access is opt-in: `peervps serve --listen 0.0.0.0:7070 --tls` serves HTTPS with
+a self-signed certificate and prints a pairing link carrying a fresh token and
+the certificate pin. See [`apps/flutter/docs/design.md`](apps/flutter/docs/design.md)
+for the API map, the pairing security boundary and the per-platform matrix.
+
 ## Platforms
 
 | | Linux | macOS (12+, Apple silicon and Intel) | Windows (10/11, x64) |
@@ -49,14 +74,13 @@ opens the same UI in a browser at http://localhost:1420 against mock data. Scree
 | Firecracker MicroVMs | ✓ (`/dev/kvm`) | — | — |
 | Overlay TUN device | `/dev/net/tun` | `utun<N>` (needs root) | not yet (Wintun) |
 
-CI builds and tests every commit on all three and attaches an unsigned `PeerVPS.dmg` (macOS) and
-`PeerVPS_x64-setup.exe` (Windows) to each run. Because they are unsigned, open the Mac app the first time
+CI builds and tests every commit on all three and attaches an unsigned `.dmg` (macOS) and a `-setup.exe` (Windows) to each run. Because they are unsigned, open the Mac app the first time
 with right-click → Open, and on Windows choose "More info → Run anyway" in SmartScreen.
 
 ## Releases
 
 Installers and CLI binaries for all three systems are on the
-[Releases page](https://github.com/evrenbetimen/peer-vps/releases): `.AppImage`/`.deb` (Linux x64),
+[Releases page](https://github.com/evrenbetimen/frek-vm/releases): `.AppImage`/`.deb` (Linux x64),
 a universal `.dmg` (macOS), `*-setup.exe` (Windows x64), the `peervps` CLI as an archive per system, and
 `SHA256SUMS`. To cut one, bump the version in `Cargo.toml`, `apps/desktop/package.json` and
 `apps/desktop/src-tauri/tauri.conf.json`, then push a `vX.Y.Z` tag or run the **Release** workflow
@@ -64,7 +88,7 @@ from the Actions tab with that tag.
 
 ## Local VMs (Linux, macOS, Windows)
 
-The QEMU backend runs real virtual machines on the machine PeerVPS runs on, with the OS's own
+The QEMU backend runs real virtual machines on the machine Frek VM runs on, with the OS's own
 hypervisor: KVM on Linux, Hypervisor.framework on macOS, the Windows Hypervisor Platform on Windows
 (falls back to software emulation when none is available). Guests boot stock cloud images from a
 copy-on-write overlay, get a root password and your SSH keys through cloud-init, and are
@@ -73,7 +97,7 @@ reachable with `ssh -p <port> root@127.0.0.1`. No root, bridge or tap device is 
 1. Install QEMU: `brew install qemu` · `sudo apt install qemu-system qemu-utils` ·
    `winget install SoftwareFreedomConservancy.QEMU` (Windows also needs the "Windows Hypervisor Platform"
    feature turned on in *Turn Windows features on or off*).
-2. **Desktop app:** PeerVPS finds QEMU by itself. Download an image under Host → Guest images, then
+2. **Desktop app:** Frek VM finds QEMU by itself. Download an image under Host → Guest images, then
    deploy from Console against "this-machine". The instance shows its SSH command and password, and the
    terminal is the guest's live serial console: click it and log in with that user and password.
 3. **Headless / agents:**
@@ -85,8 +109,8 @@ peervps deploy fra-cpu-1 --vcpus 2 --mem-mib 2048 --disk-gib 20 --image ubuntu-2
 peervps access <instance-id>                     # {"command": "ssh -p 40123 root@127.0.0.1", "access": {...}}
 ```
 
-Images live in `~/.local/share/peervps/images`, `~/Library/Application Support/PeerVPS/images` or
-`%LOCALAPPDATA%\PeerVPS\images`. Any qcow2 disk there can be deployed by its file name. macOS guests are not
+Images live in `~/.local/share/peervps/images`, `~/Library/Application Support/Frek VM/images` or
+`%LOCALAPPDATA%\Frek VM\images`. Any qcow2 disk there can be deployed by its file name. macOS guests are not
 offered: Apple's license only allows them on Apple hardware through Virtualization.framework, which is a
 separate backend.
 
@@ -113,7 +137,7 @@ You still pick the language, edition and disk on the installer screen. Requireme
 
 ## Renting between machines (peers)
 
-Two PeerVPS machines can rent VMs from each other directly. Each node has its own key (`node.key` in the data
+Two Frek VM machines can rent VMs from each other directly. Each node has its own key (`node.key` in the data
 directory) and a peer id derived from it, like `pv-471a2ac53bb0f16c`. Nodes talk over TCP port 7071 with a
 Noise `XX` handshake (X25519, ChaChaPoly, BLAKE2s), so every connection is encrypted and both machines prove
 their key.
@@ -134,7 +158,7 @@ list it under **On this network** with an **Add** button (`nearby` in `peervps p
 only saves typing; adding still checks the key the machine proves.
 
 To be added from **another network**, turn on **Reachable from other networks** (`peervps peer internet on`,
-or `serve --upnp`). PeerVPS asks the router over UPnP to forward a TCP port to this machine, checks with a
+or `serve --upnp`). Frek VM asks the router over UPnP to forward a TCP port to this machine, checks with a
 public STUN server what address the internet sees, and shows a second invite with that address. It tells you
 plainly when this cannot work:
 
@@ -170,7 +194,8 @@ The REST API mirrors all of it: `GET/POST /v1/peers`, `POST /v1/peers/{id}/appro
 | Network | Tunnel codec (zstd → ChaCha20-Poly1305, replay window), Noise IK handshake (`snow`), STUN client/responder, UDP hole punching with port spraying, overlay routing table, Linux TUN pump; **node-to-node renting over Noise XX TCP** (pinned keys, approval, remote deploy and port carrying), LAN discovery beacons, UPnP IGD port forwarding with STUN and CGNAT detection, a relay that splices peers behind CGNAT (end-to-end encrypted) | TURN relay fallback, DHT RPCs on the wire, QUIC snapshot transport, hosted relays and relay discovery, cross-node settlement |
 | Failover | Authenticated heartbeats, 3-miss detection, route flip to standby, snapshot seal/open (zstd + chunked AEAD), SIGTERM/SIGINT hibernation, dirty-block replication, SLA slashing | logind shutdown inhibitor, replica restore path |
 | Billing | Integer µcredit ledger with journal, per-second settlement (drift-free), platform fee, suspension on empty balance, collateral lock/unlock/slash, pooled staking with pro-rata slashing, HMAC-SHA256 webhooks with replay window and idempotency | Real payment provider integration (an `HttpGateway` skeleton exists) |
-| API | REST `/v1` (offers, deploy, scale to zero, terminate, account, webhooks), CLI | tonic server for the `.proto` contract, event streaming |
+| API | REST `/v1` (offers, deploy, scale to zero, terminate, console, access, account, peers, webhooks), host surface (`/v1/host`, images, failover topology) and `/v1/events` SSE streaming; CLI | tonic server for the `.proto` contract |
+| Flutter client | All views on macOS/Windows/Linux; renter views on iOS/Android; live telemetry and failover transitions over SSE with reconnect; opt-in TLS pairing for remote nodes | App-store signing/distribution, SSH over the overlay (the terminal is the guest's serial console) |
 | Desktop | All four views wired to the node through `invoke` and a frame-throttled event stream; the failover view drives the real `FailoverController` | SSH over the overlay (the terminal is the guest's serial console, on this machine or a peer, and a local echo shell in the browser preview) |
 
 ## Prerequisites
@@ -201,11 +226,11 @@ The full QA/QC plan, what each suite covers and the gates CI enforces are in [do
 
 ```bash
 pnpm tauri dev                               # desktop app (Host / Console / Wallet / Failover)
-pnpm tauri build --bundles dmg               # macOS: PeerVPS.dmg in target/release/bundle/dmg
+pnpm tauri build --bundles dmg               # macOS: Frek VM.dmg in target/release/bundle/dmg
 pnpm dev                                     # UI only, in a browser, against mock data
 
-cargo run -p peervps-cli -- serve            # headless node on 127.0.0.1:7070 (prints a demo API key)
-export PEERVPS_API_KEY=pvps_demo_key
+cargo run -p peervps-cli -- serve            # headless node on 127.0.0.1:7070, prints a key for this run
+export PEERVPS_API_KEY=pvps_…                 # the "demo renter API key" line serve printed
 cargo run -p peervps-cli -- offers --min-vram-mib 10000 --max-price-per-hour 50
 cargo run -p peervps-cli -- deploy fra-cpu-1 --vcpus 2 --mem-mib 4096
 cargo run -p peervps-cli -- scale <instance-id> 0

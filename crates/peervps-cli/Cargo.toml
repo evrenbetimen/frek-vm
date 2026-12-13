@@ -13,6 +13,8 @@ path = "src/main.rs"
 
 [dependencies]
 peervps-core.workspace = true
+axum.workspace = true
+axum-server.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 reqwest.workspace = true

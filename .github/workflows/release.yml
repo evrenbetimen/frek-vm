@@ -168,7 +168,7 @@ jobs:
           fi
           gh release create "$TAG" dist/* \
             --target "$GITHUB_SHA" \
-            --title "PeerVPS $TAG" \
+            --title "Frek VM $TAG" \
             --notes-file notes.md \
             --generate-notes \
             "${flags[@]}"

@@ -192,6 +192,20 @@ impl Node {
         Ok(())
     }
 
+    /// Mint a fresh API key for `account` (used for pairing a phone) and
+    /// return it in clear once; only its hash is kept.
+    pub async fn mint_api_key(&self, account: &str) -> String {
+        let key = format!("pvps_{}", uuid::Uuid::new_v4().simple());
+        self.api_keys.write().await.insert(blake3::hash(key.as_bytes()), account.to_owned());
+        key
+    }
+
+    /// Drop a credential minted earlier. Only the hash is stored, so the clear
+    /// key is hashed again here; revoking a key that never existed is a no-op.
+    pub async fn revoke_api_key(&self, api_key: &str) {
+        self.api_keys.write().await.remove(&blake3::hash(api_key.as_bytes()));
+    }
+
     /// Resolve an API key to its account. Hash lookup avoids timing leaks on the key itself.
     pub async fn authenticate(&self, api_key: &str) -> Result<String> {
         self.api_keys
@@ -552,6 +566,19 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn revoking_the_demo_key_leaves_only_minted_keys() {
+        let (node, demo_key) = Node::demo().await.expect("demo");
+        assert!(node.authenticate(&demo_key).await.is_ok());
+        node.revoke_api_key(&demo_key).await;
+        assert!(node.authenticate(&demo_key).await.is_err());
+        let fresh = node.mint_api_key("demo-agent").await;
+        assert_eq!(node.authenticate(&fresh).await.expect("minted key works"), "demo-agent");
+        // Revoking something that was never issued is a no-op.
+        node.revoke_api_key("pvps_not_a_key").await;
+        assert!(node.authenticate(&fresh).await.is_ok());
+    }
 
     #[tokio::test]
     async fn deploy_scale_terminate_lifecycle() {
