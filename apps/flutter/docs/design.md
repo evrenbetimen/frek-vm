@@ -5,9 +5,9 @@ It owns no product logic: the Rust node (`crates/peervps-core`, run with
 `peervps serve`) is the source of truth for virtualization, networking, billing
 and failover. The app is a typed HTTP/SSE client of that node and nothing else.
 
-The Tauri app in `apps/desktop` is still present while parity is verified; this
-app has no dependency on it (no Rust FFI, no Tauri crate, no `invoke`), so the
-follow-up PR can remove `apps/desktop` without touching `apps/flutter`.
+It replaces the Tauri client that used to live in `apps/desktop` (removed once
+this app reached parity), and has no dependency on it: no Rust FFI, no Tauri
+crate, no `invoke`.
 
 ## Why HTTP instead of FFI
 
@@ -32,11 +32,11 @@ HTTP endpoints rather than FFI:
 engine in-process, only work where a node runs locally, and make the mobile
 client impossible.
 
-## Tauri command → Flutter path
+## The old desktop commands → node routes → Dart
 
 All routes require `Authorization: Bearer <token>`, like the agent API.
 
-| `commands.rs` / `images.rs` | node route | Dart |
+| old Tauri command | node route | Dart |
 |---|---|---|
 | `get_host_snapshot` | `GET /v1/host` | `NodeApi.host` |
 | `set_host_allocation` | `PUT /v1/host/allocation` | `NodeApi.setAllocation` |
@@ -64,8 +64,8 @@ All routes require `Authorization: Bearer <token>`, like the agent API.
 | `import_image` | `POST /v1/images/import` (path picked with `file_selector`) | `NodeApi.importImage` |
 | event pump (`node://batch`) | `GET /v1/events` (SSE) | `NodeApi.events` → `LiveController` |
 
-The Tauri shell also picked a hypervisor, created the demo renter and published
-the local offer at startup. The same setup now lives in `peervps_core::host`
+The Tauri shell used to pick a hypervisor, create the demo renter and publish
+the local offer at startup. That setup now lives in `peervps_core::host`
 (`Host::start`): default allocation (half the machine, floored at 2 cores and
 4 GiB), `this-machine` offer, telemetry sampler, failover heartbeat loop. The
 desktop's "QEMU missing, guests simulated" note is `host.hypervisorNote`.
@@ -130,7 +130,7 @@ peervps serve --listen 0.0.0.0:7070 --tls
 What this exposes: the full `/v1` renter+host API (offers, instance lifecycle,
 console and serial input, access credentials, account, peers, host allocation)
 to anyone who has both the link and network reachability. It does not expose the
-node's Tauri shell or the host filesystem beyond `POST /v1/images/import`'s
+node's filesystem beyond `POST /v1/images/import`'s
 path argument — which is bearer-protected and validates the file as an ISO or
 qcow2.
 
@@ -228,11 +228,11 @@ no dependency beyond `http`, `crypto`, `xterm`, `shared_preferences`,
 
 ## Known limits
 
-* The failover view drives the same two-node demo topology as the Tauri app;
-  the failover controller and routing table are real, the peers are simulated.
+* The failover view drives the node's demo topology; the controller and routing
+  table are real, the peers are simulated.
 * Importing an image takes a path **on the node's disk**. It is a host action;
   mobile hides it.
-* `POST /v1/account/top-up` is the simulated gateway (signed webhook verifier),
-  matching the Tauri command. A real payment provider is out of scope.
+* `POST /v1/account/top-up` is the simulated gateway (signed webhook verifier).
+  A real payment provider is out of scope.
 * Opening a VNC screen only makes sense when the node is local; remote nodes show
   the address to copy, because the display port lives on the node's loopback.

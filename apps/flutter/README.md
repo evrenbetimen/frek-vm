@@ -9,8 +9,8 @@ Desktop builds expose the provider dashboard (host allocation, telemetry, guest
 images, failover controls). Phone builds are renter clients: offers, deploy,
 scale to zero, terminate, serial console, access info, wallet and peers.
 
-See [docs/design.md](docs/design.md) for the architecture, the Tauri command →
-Flutter path map, and the remote-access/pairing security boundary.
+See [docs/design.md](docs/design.md) for the architecture, the node-route map,
+and the remote-access/pairing security boundary.
 
 ## Run it
 
