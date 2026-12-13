@@ -84,7 +84,7 @@ class ApiClient implements NodeApi {
   ApiClient._(this.settings, this._client);
 
   factory ApiClient(ConnectionSettings settings, {http.Client? client}) {
-    return ApiClient._(settings, client ?? _pinnedClient(settings.pin));
+    return ApiClient._(settings, client ?? _pinnedClient(settings));
   }
 
   /// A client that trusts exactly one certificate when the pairing link pins a
@@ -92,19 +92,64 @@ class ApiClient implements NodeApi {
   /// publicly trusted certificate for the same host would pass normal
   /// validation, never reach [HttpClient.badCertificateCallback], and receive
   /// the bearer token — the pin would be moot.
-  static http.Client _pinnedClient(String? pin) {
+  static http.Client _pinnedClient(ConnectionSettings settings) {
+    final pin = settings.pin;
     final pinned = pin != null && pin.isNotEmpty;
     final inner = HttpClient(
       context: pinned ? SecurityContext(withTrustedRoots: false) : SecurityContext.defaultContext,
     )..connectionTimeout = timeout;
     if (pinned) {
       final expected = pin.toLowerCase();
-      inner.badCertificateCallback = (cert, host, port) {
-        final actual = 'sha256:${sha256.convert(cert.der).toString()}';
-        return actual == expected;
-      };
+      inner.badCertificateCallback = (cert, host, port) =>
+          'sha256:${sha256.convert(cert.der).toString()}' == expected;
+    }
+    if (settings.relayed) {
+      inner.connectionFactory = (uri, proxyHost, proxyPort) => _relayTask(settings);
     }
     return IOClient(inner);
+  }
+
+  /// Open a connection through the relay: say which node we want in one plain
+  /// line, then run TLS inside the spliced stream so the relay only ever sees
+  /// ciphertext and the pin still decides the node's identity.
+  ///
+  /// The relay answers nothing when it can route us (a refusal is a plaintext
+  /// line followed by a close), so the handshake that follows is also the
+  /// proof that the node was reached: the routing line must not be followed by
+  /// any read here, or TLS would start on a socket we already drained.
+  static Future<ConnectionTask<Socket>> _relayTask(ConnectionSettings settings) async {
+    final origin = settings.origin;
+    final host = origin.host;
+    final port = origin.hasPort ? origin.port : (settings.secure ? 443 : 80);
+    final socket = await Socket.connect(host, port, timeout: timeout);
+    try {
+      socket.write('dashboard ${settings.relayNode}\n');
+      await socket.flush();
+      final pin = settings.pin!.toLowerCase();
+      // `HttpClient.connectionTimeout` only wraps the socket a factory hands
+      // back, not the wait inside it, so the handshake gets its own deadline —
+      // otherwise a relay that stops forwarding mid-TLS stalls SSE reconnect
+      // for good.
+      final secure = await SecureSocket.secure(
+        socket,
+        host: host,
+        context: SecurityContext(withTrustedRoots: false),
+        onBadCertificate: (cert) => 'sha256:${sha256.convert(cert.der).toString()}' == pin,
+      ).timeout(timeout);
+      return ConnectionTask.fromSocket(Future.value(secure), socket.destroy);
+    } on TimeoutException {
+      socket.destroy();
+      throw const SocketException('the relay did not finish the TLS handshake in time');
+    } on HandshakeException {
+      socket.destroy();
+      throw SocketException(
+        'the relay could not reach ${settings.relayNode}: it may be offline, '
+        'or the link may be stale',
+      );
+    } catch (_) {
+      socket.destroy();
+      rethrow;
+    }
   }
 
   Map<String, String> get _headers => {

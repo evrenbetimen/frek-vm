@@ -86,11 +86,9 @@ class AppController extends ChangeNotifier {
     } on ApiException catch (e) {
       final refused = e.status == 401 || e.code == 'unauthorized';
       _error = refused ? 'pairing expired: this node wants a new key, pair it again' : e.toString();
-      if (refused) {
-        // The address stays in the form so it can be reused, but the dead token
-        // is dropped from disk so the next launch starts on pairing.
-        await _store.clear();
-      }
+      // Only the automatic restore can retire a saved pairing: a token typed by
+      // hand that fails says nothing about the node someone paired earlier.
+      if (refused && !persist) await _store.clear();
       _connecting = false;
       if (!silent) notifyListeners();
       return false;

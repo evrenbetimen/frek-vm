@@ -336,11 +336,30 @@ impl QemuHypervisor {
     }
 
     /// Launch QEMU for the VM in `dir` (paused, `-S`), pinned to `cores`, and wait for QMP.
+    ///
+    /// Ports are picked by binding and releasing them, so anything else on the
+    /// machine (another guest, or another test in this binary) can take one in
+    /// between; QEMU then refuses to start. Pick again instead of failing a
+    /// launch that was never wrong.
     async fn spawn(&self, dir: &Path, launch: &Launch, cores: &[u32], mut extra: Extra) -> Result<Vm> {
+        let mut attempt = 0;
+        loop {
+            match self.spawn_once(dir, launch, cores, &mut extra).await {
+                Err(Error::Hypervisor(message)) if attempt < 5 && port_conflict(&message) => {
+                    attempt += 1;
+                    tracing::debug!(%message, attempt, "qemu could not bind its ports; picking new ones");
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                other => return other,
+            }
+        }
+    }
+
+    async fn spawn_once(&self, dir: &Path, launch: &Launch, cores: &[u32], extra: &mut Extra) -> Result<Vm> {
         let qmp_port = free_port()?;
         let serial_port = free_port()?;
         extra.serial_port = Some(serial_port);
-        let args = command_line(&self.cfg, dir, launch, qmp_port, &extra);
+        let args = command_line(&self.cfg, dir, launch, qmp_port, extra);
         let log = std::fs::File::create(dir.join("qemu.log"))?;
         let child = Command::new(&self.cfg.binary)
             .args(&args)
@@ -926,6 +945,11 @@ async fn kill(vm: &mut Vm) {
     }
     let _ = vm.child.start_kill();
     let _ = tokio::time::timeout(Duration::from_secs(5), vm.child.wait()).await;
+}
+
+/// Whether QEMU refused to start because a port it was given got taken first.
+fn port_conflict(message: &str) -> bool {
+    message.contains("Failed to find an available port") || message.contains("Address already in use")
 }
 
 /// A loopback port free right now (QEMU binds it a moment later).

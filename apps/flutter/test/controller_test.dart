@@ -31,11 +31,31 @@ void main() {
     addTearDown(controller.dispose);
 
     final settings = ConnectionSettings(baseUrl: 'http://127.0.0.1:7070', token: 'pvps_stale');
-    expect(await controller.connect(settings), isFalse);
+    // The automatic restore of a saved pairing is the path that may clear it.
+    expect(await controller.connect(settings, persist: false, silent: true), isFalse);
     expect(controller.connected, isFalse);
     expect(controller.error, contains('pairing expired'));
-    // The dead credential is not kept for the next launch.
     expect(await store.load(), isNull);
+  });
+
+  test('a wrong manual token keeps the saved pairing', () async {
+    SharedPreferences.setMockInitialValues({});
+    final store = SettingsStore(prefs: () async => SharedPreferences.getInstance());
+    const good = ConnectionSettings(baseUrl: 'http://127.0.0.1:7070', token: 'pvps_saved');
+    await store.save(good);
+    final controller = AppController(
+      caps: AppCapabilities.desktop,
+      store: store,
+      open: (_) => _StaleTokenApi(),
+    );
+    addTearDown(controller.dispose);
+
+    // Someone types a stale token for the same node: that says nothing about
+    // the pairing already on disk, so it must survive.
+    const typed = ConnectionSettings(baseUrl: 'http://127.0.0.1:7071', token: 'pvps_typo');
+    expect(await controller.connect(typed), isFalse);
+    expect(controller.error, contains('pairing expired'));
+    expect((await store.load())?.token, 'pvps_saved');
   });
 
   test('a working token connects and is saved', () async {

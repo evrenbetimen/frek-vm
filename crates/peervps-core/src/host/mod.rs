@@ -236,3 +236,40 @@ pub fn host_cores() -> u32 {
 
 /// Credits in a top-up shortcut, in µcredits.
 pub const CREDIT: i64 = MICROS_PER_CREDIT;
+
+/// Where a relayed dashboard client should be forwarded: the node's own HTTPS
+/// listener. A wildcard bind has no dialable address of its own, so it is
+/// reached over loopback of the same family; anything else is dialled as bound.
+pub fn relay_forward_addr(listen: std::net::SocketAddr) -> std::net::SocketAddr {
+    use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+    let ip = match listen.ip() {
+        ip if ip.is_unspecified() && listen.is_ipv6() => Ipv6Addr::LOCALHOST.into(),
+        ip if ip.is_unspecified() => Ipv4Addr::LOCALHOST.into(),
+        ip => ip,
+    };
+    SocketAddr::new(ip, listen.port())
+}
+
+#[cfg(test)]
+mod forward_tests {
+    use super::relay_forward_addr;
+    use std::net::SocketAddr;
+
+    #[test]
+    fn a_wildcard_listen_is_reached_over_loopback() {
+        assert_eq!(
+            relay_forward_addr("0.0.0.0:7070".parse::<SocketAddr>().expect("addr")).to_string(),
+            "127.0.0.1:7070"
+        );
+        assert_eq!(relay_forward_addr("[::]:7070".parse::<SocketAddr>().expect("addr")).to_string(), "[::1]:7070");
+    }
+
+    #[test]
+    fn a_specific_listen_is_dialled_as_bound() {
+        assert_eq!(
+            relay_forward_addr("192.168.1.20:7070".parse::<SocketAddr>().expect("addr")).to_string(),
+            "192.168.1.20:7070"
+        );
+        assert_eq!(relay_forward_addr("[::1]:7070".parse::<SocketAddr>().expect("addr")).to_string(), "[::1]:7070");
+    }
+}

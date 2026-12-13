@@ -310,6 +310,9 @@ class _NodeBadge extends StatelessWidget {
     final short = id.length > 14 ? '${id.substring(0, 14)}…' : id;
     final scheme = settings?.secure == true ? 'TLS' : 'http';
     final location = settings == null ? '' : Uri.parse(settings.baseUrl).host;
+    // A relayed connection is a different thing to the operator, not just a
+    // different address: the node is out there, behind a relay we do not own.
+    final route = settings?.relayed == true ? 'relay ${settings!.relayNode}' : location;
     if (compact) {
       return Row(
         children: [
@@ -344,7 +347,7 @@ class _NodeBadge extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            '$location · $scheme${health == null ? '' : ' · ${health.hypervisor}'}',
+            '$route · $scheme${health == null ? '' : ' · ${health.hypervisor}'}',
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontSize: 10, color: Palette.faint),
           ),
