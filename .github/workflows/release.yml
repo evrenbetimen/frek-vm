@@ -100,6 +100,10 @@ jobs:
             tar czf "dist/$name.tar.gz" "$name"
           fi
 
+      - name: unzip for the Flutter action
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install unzip -y --no-progress
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -139,7 +143,23 @@ jobs:
         run: |
           flutter pub get
           flutter build windows --release
-          7z a "../../dist/frek-vm-${env:TAG}-windows-x64.zip" "build/windows/x64/runner/Release/*" | Out-Null
+          # Flutter links against the MSVC runtime but does not ship it, and the
+          # runner has Visual Studio installed, so a clean Windows machine would
+          # not start the app. Carry the redistributable DLLs in the archive.
+          $redist = $env:VCToolsRedistDir
+          if (-not $redist) {
+            $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+            $redist = Join-Path (& $vswhere -latest -products * -property installationPath) "VC\Redist\MSVC"
+          }
+          $crt = Get-ChildItem $redist -Recurse -Filter vcruntime140.dll |
+            Where-Object { $_.FullName -match '\\x64\\' } | Select-Object -First 1
+          if (-not $crt) { throw "MSVC runtime not found under $redist" }
+          Copy-Item (Join-Path $crt.DirectoryName '*.dll') "build/windows/x64/runner/Release/"
+          Get-ChildItem "build/windows/x64/runner/Release/*.dll" | ForEach-Object { $_.Name }
+          Compress-Archive -Path "build/windows/x64/runner/Release/*" `
+            -DestinationPath "../../dist/frek-vm-${env:TAG}-windows-x64.zip"
+          # Show what actually went in, so a missing runtime is a visible failure.
+          7z l "../../dist/frek-vm-${env:TAG}-windows-x64.zip" | Select-String -Pattern 'vcruntime140|msvcp140|peervps.exe'
 
       - uses: actions/upload-artifact@v4
         with:
