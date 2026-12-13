@@ -121,6 +121,10 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      # Maven Central rate-limits shared runners (HTTP 429); a cached Gradle
+      # home is what keeps the APK step dependable.
+      - uses: gradle/actions/setup-gradle@v4
+        if: runner.os == 'Linux'
 
       - name: Client (Linux, plus the Android APK)
         if: runner.os == 'Linux'
