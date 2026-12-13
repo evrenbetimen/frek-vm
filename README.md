@@ -108,9 +108,17 @@ reachable with `ssh -p <port> root@127.0.0.1`. No root, bridge or tap device is 
 1. Install QEMU: `brew install qemu` · `sudo apt install qemu-system qemu-utils` ·
    `winget install SoftwareFreedomConservancy.QEMU` (Windows also needs the "Windows Hypervisor Platform"
    feature turned on in *Turn Windows features on or off*).
-2. **Client:** Frek VM finds QEMU by itself. Download an image under Host → Guest images, then
-   deploy from Console against "this-machine". The instance shows its SSH command and password, and the
-   terminal is the guest's live serial console: click it and log in with that user and password.
+2. **Node + client:** start the node with the QEMU backend and pair the client with the link it prints —
+   installing QEMU alone is not enough, because `peervps serve` uses the mock backend unless told otherwise:
+
+   ```bash
+   peervps serve --hypervisor qemu                 # prints `pairing: peervps://…?token=…` (and a key)
+   ```
+
+   Paste that link into Frek VM (or enter the URL and key by hand on the pairing screen). Then download an
+   image under Host → Guest images and deploy from Console against "this-machine". The instance shows its SSH
+   command and password, and the terminal is the guest's live serial console: click it and log in with that
+   user and password.
 3. **Headless / agents:**
 
 ```bash

@@ -49,6 +49,10 @@ jobs:
       - run: flutter test
 
   # Buildable output from every platform, attached to the run for manual QA.
+  #
+  # The archives matter: upload-artifact does not preserve file modes, so a raw
+  # `Frek VM.app` or a Linux bundle arrives without its executable bits and will
+  # not launch. Pack them the same way the release workflow does.
   bundle:
     needs: [rust, flutter]
     strategy:
@@ -58,31 +62,27 @@ jobs:
           - name: macos
             os: macos-15
             build: flutter build macos --debug
-            paths: |
-              apps/flutter/build/macos/Build/Products/Debug/Frek VM.app
           - name: windows
             os: windows-2025
             build: flutter build windows --debug
-            paths: |
-              apps/flutter/build/windows/x64/runner/Debug/peervps.exe
-              apps/flutter/build/windows/x64/runner/Debug/*.dll
-              apps/flutter/build/windows/x64/runner/Debug/data/**
           - name: linux
             os: ubuntu-24.04
             build: flutter build linux --debug
-            paths: |
-              apps/flutter/build/linux/x64/debug/bundle/**
           - name: android
             os: ubuntu-24.04
             build: flutter build apk --debug
-            paths: |
-              apps/flutter/build/app/outputs/flutter-apk/*.apk
     runs-on: ${{ matrix.os }}
     defaults:
       run:
         working-directory: apps/flutter
     steps:
       - uses: actions/checkout@v4
+      # The Flutter action unpacks its SDK with `unzip`, which the Windows
+      # runner's Git Bash does not provide.
+      - name: unzip for the Flutter action
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install unzip -y --no-progress
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -95,8 +95,31 @@ jobs:
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev
       - run: flutter pub get
       - run: ${{ matrix.build }}
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent \
+            "build/macos/Build/Products/Debug/Frek VM.app" "$RUNNER_TEMP/frek-vm-macos-debug.zip"
+      - name: Package (Linux)
+        if: runner.os == 'Linux' && matrix.name == 'linux'
+        run: |
+          tar czf "$RUNNER_TEMP/frek-vm-linux-debug.tar.gz" -C build/linux/x64/debug bundle
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # The runner has the MSVC runtime installed; a clean machine does not.
+          $crt = Get-ChildItem "$env:VCToolsRedistDir" -Recurse -Filter vcruntime140.dll |
+            Where-Object { $_.FullName -match '\\x64\\' } | Select-Object -First 1
+          if ($crt) { Copy-Item (Join-Path $crt.DirectoryName '*.dll') "build/windows/x64/runner/Debug/" }
+          Compress-Archive -Path "build/windows/x64/runner/Debug/*" -DestinationPath "$env:RUNNER_TEMP/frek-vm-windows-debug.zip"
+
       - uses: actions/upload-artifact@v4
         with:
           name: frek-vm-${{ matrix.name }}
-          path: ${{ matrix.paths }}
+          path: |
+            ${{ runner.temp }}/frek-vm-*.zip
+            ${{ runner.temp }}/frek-vm-*.tar.gz
+            apps/flutter/build/app/outputs/flutter-apk/*.apk
           if-no-files-found: error
