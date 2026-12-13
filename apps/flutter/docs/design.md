@@ -137,6 +137,43 @@ qcow2.
 The existing peer/relay path stays the transport for node-to-node traffic; it is
 not reused as an HTTP tunnel in this iteration.
 
+## Relay-carried dashboards (CGNAT)
+
+A node that cannot accept an inbound connection still offers its dashboard by
+keeping one outbound connection to a relay:
+
+```bash
+peervps serve --tls --relay-dashboard relay.example.com:7073
+# relay pairing: peervps://relay.example.com:7073/pv-1a2b3c4d5e6f7a8b?token=pvps_…&pin=sha256:…
+```
+
+* **Registration is the node key.** The node registers `RegisterDashboard` on
+  the relay's Noise control channel, exactly like a peer registers for calls.
+  The id is derived from the Noise static key (`pv-` + 8 bytes of the public
+  key), so only the holder of `node.key` can claim that id, and a reconnect
+  replaces the previous registration. The registration is dropped the moment
+  the control connection closes, so an unplugged node stops being reachable.
+* **Routing preamble.** A client opens a TCP connection to the relay and writes
+  exactly one line, `dashboard <node-id>\n`, then goes straight into TLS. The
+  relay peeks at those bytes before its Noise path (so peers are unaffected),
+  resolves the id, asks the node to dial in with the same token flow peers use,
+  and splices the two raw streams. Nothing is written back: the client's first
+  TLS byte may already be waiting, and an acknowledgement line would have to be
+  drained before the upgrade could start.
+* **The relay stays blind.** It splices bytes and nothing else: the TLS session
+  runs end to end to the node's own listener, and the client accepts only the
+  certificate whose SHA-256 matches the `pin` in the link. A relay can refuse or
+  delay a connection; it cannot read the bearer token or forge a response.
+* **Client transport.** `ConnectionSettings.relayNode` (the link's path segment,
+  which requires a `pin`) makes `ApiClient` set `HttpClient.connectionFactory`,
+  whose task writes the preamble and then applies `SecureSocket.secure` with a
+  `SecurityContext` that has no trusted roots. Because the factory returns the
+  already-secured socket, `HttpClient` speaks HTTP/1.1 and SSE over it unchanged
+  — no second TLS layer, and the pin is still the only trust anchor.
+* **Node forwarding.** Each spliced client is proxied to the node's own loopback
+  HTTPS listener, so certificates, routes and middleware are identical to a
+  direct connection; `--relay-dashboard` therefore requires `--tls`.
+
 ## Platform matrix
 
 The node is always the source of truth; capabilities describe which controls a

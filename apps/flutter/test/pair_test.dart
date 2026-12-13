@@ -53,6 +53,38 @@ void main() {
     expect(ConnectionSettings.fromJson(Map<String, dynamic>.from(without.toJson()))!.pin, isNull);
   });
 
+  test('a relayed link carries the node id as a path segment', () {
+    final settings = ConnectionSettings.parse(
+      'peervps://relay.example.com:7073/pv-1a2b3c4d5e6f7a8b?token=pvps_abc&pin=sha256:AbC123',
+    );
+    expect(settings.baseUrl, 'https://relay.example.com:7073');
+    expect(settings.relayNode, 'pv-1a2b3c4d5e6f7a8b');
+    expect(settings.relayed, isTrue);
+    expect(settings.pin, 'sha256:abc123');
+    // The same link comes back out of the settings.
+    expect(ConnectionSettings.parse(settings.toPairingLink()).relayNode, settings.relayNode);
+  });
+
+  test('a relayed link needs the node fingerprint', () {
+    expect(
+      () => ConnectionSettings.parse('peervps://relay.example.com:7073/pv-1a2b?token=pvps_abc'),
+      throwsFormatException,
+    );
+  });
+
+  test('JSON round trip keeps the relay node', () {
+    const relayed = ConnectionSettings(
+      baseUrl: 'https://relay.example.com:7073',
+      token: 't',
+      pin: 'sha256:aa',
+      relayNode: 'pv-1a2b',
+    );
+    final restored = ConnectionSettings.fromJson(Map<String, dynamic>.from(relayed.toJson()))!;
+    expect(restored.relayNode, 'pv-1a2b');
+    expect(restored.relayed, isTrue);
+    expect(restored.toPairingLink(), relayed.toPairingLink());
+  });
+
   test('bad input is rejected', () {
     expect(() => ConnectionSettings.parse('ftp://host'), throwsFormatException);
     expect(() => ConnectionSettings.parse('peervps://host:7070'), throwsFormatException);

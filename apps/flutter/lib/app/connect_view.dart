@@ -24,6 +24,7 @@ class _ConnectViewState extends State<ConnectView> {
   bool _touched = false;
 
   bool _prefilled = false;
+  String? _relayNode;
 
   @override
   void didChangeDependencies() {
@@ -43,6 +44,7 @@ class _ConnectViewState extends State<ConnectView> {
       _url.text = saved.baseUrl;
       _token.text = saved.token;
       _pin.text = saved.pin ?? '';
+      _relayNode = saved.relayNode;
     }
   }
 
@@ -63,6 +65,7 @@ class _ConnectViewState extends State<ConnectView> {
         _url.text = settings.baseUrl;
         _token.text = settings.token;
         _pin.text = settings.pin ?? '';
+        _relayNode = settings.relayNode;
         _localError = null;
       });
     } on FormatException catch (e) {
@@ -86,6 +89,7 @@ class _ConnectViewState extends State<ConnectView> {
       baseUrl: ConnectionSettings.normalizeBaseUrl(url),
       token: token,
       pin: _pin.text.trim().isEmpty ? null : ConnectionSettings.normalizePin(_pin.text),
+      relayNode: _relayNode,
     );
     await AppScope.of(context).connect(settings);
   }
@@ -148,7 +152,11 @@ class _ConnectViewState extends State<ConnectView> {
                         controller: _url,
                         style: const TextStyle(fontFamily: 'Menlo', fontSize: 12.5),
                         decoration: const InputDecoration(hintText: 'http://127.0.0.1:7070'),
-                        onChanged: (_) => _touched = true,
+                        onChanged: (_) => setState(() {
+                          _touched = true;
+                          // A typed address is a node, not a relay target.
+                          _relayNode = null;
+                        }),
                         onSubmitted: (_) => _connect(),
                       ),
                       const SizedBox(height: 10),
@@ -176,6 +184,13 @@ class _ConnectViewState extends State<ConnectView> {
                         onChanged: (_) => _touched = true,
                         onSubmitted: (_) => _connect(),
                       ),
+                      if (_relayNode != null) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          'through the relay at ${_url.text.trim()} → node $_relayNode',
+                          style: const TextStyle(fontSize: 10.5, color: Palette.accent),
+                        ),
+                      ],
                       const SizedBox(height: 14),
                       Row(
                         children: [

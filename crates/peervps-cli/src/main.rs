@@ -42,9 +42,14 @@ enum Cmd {
         data_dir: Option<PathBuf>,
         /// Serve HTTPS with a self-signed certificate whose SHA-256
         /// fingerprint is printed in the pairing link. Required for any
-        /// non-loopback listen.
+        /// non-loopback listen, and for --relay-dashboard.
         #[arg(long)]
         tls: bool,
+        /// Offer this node's dashboard through a relay (`host:port`), so a node
+        /// behind CGNAT needs no inbound port. Registration is authenticated
+        /// with the node key; the relay only splices TLS.
+        #[arg(long)]
+        relay_dashboard: Option<String>,
         #[command(flatten)]
         hv: Box<HypervisorArgs>,
         #[command(flatten)]
@@ -334,8 +339,8 @@ async fn main() -> Result<()> {
     let client = Client { http: reqwest::Client::new(), base: cli.api.trim_end_matches('/').to_owned(), key: cli.key };
 
     let out = match cli.cmd {
-        Cmd::Serve { listen, db, data_dir, tls, hv, peer } => {
-            return serve(listen, db, data_dir, tls, *hv, *peer).await;
+        Cmd::Serve { listen, db, data_dir, tls, relay_dashboard, hv, peer } => {
+            return serve(listen, db, data_dir, tls, relay_dashboard, *hv, *peer).await;
         }
         Cmd::Relay { listen, state_dir } => return relay(listen, state_dir).await,
         Cmd::Offers { min_vram_mib, max_price_per_hour, min_sla_pct, accelerator, sort } => {
@@ -425,11 +430,17 @@ async fn serve(
     db: Option<PathBuf>,
     data: Option<PathBuf>,
     tls: bool,
+    relay_dashboard: Option<String>,
     mut hv: HypervisorArgs,
     peer: PeerArgs,
 ) -> Result<()> {
     if !listen.ip().is_loopback() && !tls {
         bail!("refusing to listen on {listen} without TLS: add --tls and pair clients with the printed link");
+    }
+    if relay_dashboard.is_some() && !tls {
+        bail!(
+            "--relay-dashboard needs --tls: the relay only carries the node's TLS, and the client pins its certificate"
+        );
     }
     let data = data.unwrap_or_else(data_dir);
     std::fs::create_dir_all(&data).with_context(|| format!("create {}", data.display()))?;
@@ -483,12 +494,35 @@ async fn serve(
         listen.ip().to_string()
     };
     eprintln!("dashboard: {scheme}://{host_part}:{}", listen.port());
+    let mut fingerprint = None;
     if tls {
         let identity = peervps_core::host::TlsIdentity::load_or_create(&data.join("tls"))?;
         eprintln!("pairing: peervps://{host_part}:{}?token={pairing_key}&pin={}", listen.port(), identity.fingerprint);
+        fingerprint = Some(identity.fingerprint);
     } else {
         eprintln!("pairing: peervps://{host_part}:{}?token={pairing_key}", listen.port());
         eprintln!("(loopback only: pass --tls to reach this node from a phone; the link pins the certificate)");
+    }
+    // A relayed dashboard: register, then print a link that names this node at
+    // the relay. Clients splice through the relay to our own HTTPS listener, so
+    // the TLS session and the pinned fingerprint are the direct ones.
+    if let Some(relay) = relay_dashboard {
+        let identity = peervps_core::peer::Identity::load_or_create(&data.join("node.key"))?;
+        let forward_to = SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), listen.port());
+        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+        tokio::spawn(peervps_core::peer::relay::dashboard_tunnel(
+            relay.clone(),
+            identity.keypair,
+            forward_to,
+            Some(ready_tx),
+        ));
+        match tokio::time::timeout(std::time::Duration::from_secs(15), ready_rx).await {
+            Ok(Ok(id)) => {
+                let pin = fingerprint.clone().unwrap_or_default();
+                eprintln!("relay pairing: peervps://{relay}/{id}?token={pairing_key}&pin={pin}");
+            }
+            _ => eprintln!("relay: could not register at {relay}; the dashboard is still on loopback"),
+        }
     }
     let serving: std::pin::Pin<Box<dyn std::future::Future<Output = std::io::Result<()>> + Send>> = if tls {
         let identity = peervps_core::host::TlsIdentity::load_or_create(&data.join("tls"))?;
