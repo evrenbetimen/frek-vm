@@ -192,6 +192,14 @@ impl Node {
         Ok(())
     }
 
+    /// Mint a fresh API key for `account` (used for pairing a phone) and
+    /// return it in clear once; only its hash is kept.
+    pub async fn mint_api_key(&self, account: &str) -> String {
+        let key = format!("pvps_{}", uuid::Uuid::new_v4().simple());
+        self.api_keys.write().await.insert(blake3::hash(key.as_bytes()), account.to_owned());
+        key
+    }
+
     /// Resolve an API key to its account. Hash lookup avoids timing leaks on the key itself.
     pub async fn authenticate(&self, api_key: &str) -> Result<String> {
         self.api_keys
