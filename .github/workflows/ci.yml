@@ -110,10 +110,19 @@ jobs:
         shell: pwsh
         run: |
           # The runner has the MSVC runtime installed; a clean machine does not.
-          $crt = Get-ChildItem "$env:VCToolsRedistDir" -Recurse -Filter vcruntime140.dll |
+          # VCToolsRedistDir only exists inside a developer environment, so fall
+          # back to vswhere, and fail loudly rather than ship without the DLLs.
+          $redist = $env:VCToolsRedistDir
+          if (-not $redist) {
+            $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+            $redist = Join-Path (& $vswhere -latest -products * -property installationPath) "VC\Redist\MSVC"
+          }
+          $crt = Get-ChildItem $redist -Recurse -Filter vcruntime140.dll |
             Where-Object { $_.FullName -match '\\x64\\' } | Select-Object -First 1
-          if ($crt) { Copy-Item (Join-Path $crt.DirectoryName '*.dll') "build/windows/x64/runner/Debug/" }
+          if (-not $crt) { throw "MSVC runtime not found under $redist" }
+          Copy-Item (Join-Path $crt.DirectoryName '*.dll') "build/windows/x64/runner/Debug/"
           Compress-Archive -Path "build/windows/x64/runner/Debug/*" -DestinationPath "$env:RUNNER_TEMP/frek-vm-windows-debug.zip"
+          Get-ChildItem "build/windows/x64/runner/Debug/*.dll" | ForEach-Object { $_.Name }
 
       - uses: actions/upload-artifact@v4
         with:
