@@ -3,7 +3,6 @@ resolver = "3"
 members = [
     "crates/peervps-core",
     "crates/peervps-cli",
-    "apps/desktop/src-tauri",
 ]
 default-members = ["crates/peervps-core", "crates/peervps-cli"]
 
