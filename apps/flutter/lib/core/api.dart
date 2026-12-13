@@ -126,13 +126,20 @@ class ApiClient implements NodeApi {
       socket.write('dashboard ${settings.relayNode}\n');
       await socket.flush();
       final pin = settings.pin!.toLowerCase();
+      // `HttpClient.connectionTimeout` only wraps the socket a factory hands
+      // back, not the wait inside it, so the handshake gets its own deadline —
+      // otherwise a relay that stops forwarding mid-TLS stalls SSE reconnect
+      // for good.
       final secure = await SecureSocket.secure(
         socket,
         host: host,
         context: SecurityContext(withTrustedRoots: false),
         onBadCertificate: (cert) => 'sha256:${sha256.convert(cert.der).toString()}' == pin,
-      );
-      return ConnectionTask.fromSocket(Future.value(secure), () {});
+      ).timeout(timeout);
+      return ConnectionTask.fromSocket(Future.value(secure), socket.destroy);
+    } on TimeoutException {
+      socket.destroy();
+      throw const SocketException('the relay did not finish the TLS handshake in time');
     } on HandshakeException {
       socket.destroy();
       throw SocketException(
