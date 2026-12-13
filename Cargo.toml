@@ -12,7 +12,7 @@ version = "0.3.1"
 edition = "2024"
 rust-version = "1.90"
 license = "Apache-2.0"
-repository = "https://github.com/evrenbetimen/peer-vps"
+repository = "https://github.com/evrenbetimen/frek-vm"
 
 [workspace.lints.rust]
 # Memory-safety policy: no `unsafe` anywhere unless a module opts in explicitly
@@ -34,6 +34,7 @@ peervps-core = { path = "crates/peervps-core" }
 anyhow = "1"
 async-trait = "0.1"
 axum = "0.8"
+axum-server = { version = "0.9", features = ["tls-rustls-ring"] }
 base64 = "0.22"
 blake3 = "1"
 bytes = "1"
@@ -46,6 +47,7 @@ kvm-bindings = "0.14"
 kvm-ioctls = "0.25"
 nix = { version = "0.31", features = ["sched", "signal"] }
 rand = "0.9"
+rcgen = "0.14"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
@@ -57,6 +59,7 @@ subtle = "2"
 sysinfo = { version = "0.39", default-features = false, features = ["system", "network", "component"] }
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
+tokio-stream = "0.1"
 tower = "0.5"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

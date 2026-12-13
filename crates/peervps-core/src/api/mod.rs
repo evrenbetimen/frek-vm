@@ -120,6 +120,12 @@ pub fn router(node: Node) -> Router {
         .with_state(node)
 }
 
+/// The agent API plus the provider/host surface a desktop or mobile client
+/// drives (`/v1/host`, images, failover, event stream).
+pub fn hosted_router(node: Node, host: std::sync::Arc<crate::host::Host>) -> Router {
+    router(node).merge(crate::host::router(host))
+}
+
 /// Serve the API until the future is dropped.
 pub async fn serve(node: Node, addr: std::net::SocketAddr) -> crate::Result<()> {
     let listener = tokio::net::TcpListener::bind(addr).await?;

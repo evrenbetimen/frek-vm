@@ -29,11 +29,22 @@ struct Cli {
 enum Cmd {
     /// Run a headless node (mock hypervisor, demo marketplace) serving the REST API.
     Serve {
+        /// Interface to listen on. Loopback by default; another interface
+        /// requires `--tls`, so a dashboard on a phone can reach the node
+        /// without the bearer token crossing the network in clear text.
         #[arg(long, default_value = "127.0.0.1:7070")]
         listen: SocketAddr,
         /// SQLite database path; in-memory when omitted.
         #[arg(long)]
         db: Option<PathBuf>,
+        /// Images, VM run directories, peer state and the TLS certificate.
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+        /// Serve HTTPS with a self-signed certificate whose SHA-256
+        /// fingerprint is printed in the pairing link. Required for any
+        /// non-loopback listen.
+        #[arg(long)]
+        tls: bool,
         #[command(flatten)]
         hv: HypervisorArgs,
         #[command(flatten)]
@@ -236,17 +247,16 @@ impl HypervisorArgs {
 /// Per-user data directory: `~/.local/share/peervps`, `~/Library/Application Support/PeerVPS`
 /// or `%LOCALAPPDATA%\PeerVPS`.
 fn data_dir() -> PathBuf {
-    let home = || std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    if cfg!(windows) {
-        std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("PeerVPS")
-    } else if cfg!(target_os = "macos") {
-        home().join("Library/Application Support/PeerVPS")
-    } else {
-        std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home().join(".local/share"))
-            .join("peervps")
-    }
+    peervps_core::host::default_data_dir()
+}
+
+/// Best-effort LAN address: what a phone on the same network dials.
+fn lan_address() -> Option<String> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    // Connecting a UDP socket sends nothing; it only picks the outbound interface.
+    socket.connect("8.8.8.8:80").ok()?;
+    let ip = socket.local_addr().ok()?.ip();
+    (!ip.is_loopback()).then(|| ip.to_string())
 }
 
 fn images_dir(dir: Option<PathBuf>) -> PathBuf {
@@ -324,7 +334,7 @@ async fn main() -> Result<()> {
     let client = Client { http: reqwest::Client::new(), base: cli.api.trim_end_matches('/').to_owned(), key: cli.key };
 
     let out = match cli.cmd {
-        Cmd::Serve { listen, db, hv, peer } => return serve(listen, db, hv, *peer).await,
+        Cmd::Serve { listen, db, data_dir, tls, hv, peer } => return serve(listen, db, data_dir, tls, hv, *peer).await,
         Cmd::Relay { listen, state_dir } => return relay(listen, state_dir).await,
         Cmd::Offers { min_vram_mib, max_price_per_hour, min_sla_pct, accelerator, sort } => {
             let mut q: Vec<(&str, String)> = vec![("sort", sort)];
@@ -408,7 +418,23 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
-async fn serve(listen: SocketAddr, db: Option<PathBuf>, hv: HypervisorArgs, peer: PeerArgs) -> Result<()> {
+async fn serve(
+    listen: SocketAddr,
+    db: Option<PathBuf>,
+    data: Option<PathBuf>,
+    tls: bool,
+    mut hv: HypervisorArgs,
+    peer: PeerArgs,
+) -> Result<()> {
+    if !listen.ip().is_loopback() && !tls {
+        bail!("refusing to listen on {listen} without TLS: add --tls and pair clients with the printed link");
+    }
+    let data = data.unwrap_or_else(data_dir);
+    std::fs::create_dir_all(&data).with_context(|| format!("create {}", data.display()))?;
+    // Images and VM run dirs follow the data dir unless the flags name them.
+    let images = hv.images.clone().unwrap_or_else(|| data.join("images"));
+    hv.images = Some(images.clone());
+    hv.run_dir = hv.run_dir.clone().or_else(|| Some(data.join("vms")));
     let hypervisor = hv.build()?;
     eprintln!("hypervisor: {}", hypervisor.name());
     match hypervisor.reap_orphans().await? {
@@ -420,7 +446,10 @@ async fn serve(listen: SocketAddr, db: Option<PathBuf>, hv: HypervisorArgs, peer
         None => Store::in_memory()?,
     };
     let (node, key) = Node::demo_with_hypervisor(store, hypervisor).await?;
-    eprintln!("demo renter API key: {key}");
+    // Host mode first: it sets the default allocation and publishes this
+    // machine's offer. Peering flags, when present, refine that budget after.
+    let host = peervps_core::host::Host::new(node.clone(), images, "demo-agent".into(), None)?;
+    host.start().await?;
     if let Some(addr) = peer.peer_listen {
         start_peering(&node, addr, peer).await?;
     } else if !peer.peers.is_empty() {
@@ -437,8 +466,40 @@ async fn serve(listen: SocketAddr, db: Option<PathBuf>, hv: HypervisorArgs, peer
             }
         }
     });
+    // A pairing key is scoped to the renter account and only its hash is kept.
+    let pairing_key = node.mint_api_key("demo-agent").await;
+    let app = peervps_core::api::hosted_router(node.clone(), host.clone());
+    let scheme = if tls { "https" } else { "http" };
+    let host_part = if listen.ip().is_unspecified() {
+        lan_address().unwrap_or_else(|| listen.ip().to_string())
+    } else {
+        listen.ip().to_string()
+    };
+    eprintln!("dashboard: {scheme}://{host_part}:{}", listen.port());
+    if tls {
+        let identity = peervps_core::host::TlsIdentity::load_or_create(&data.join("tls"))?;
+        eprintln!("pairing: peervps://{host_part}:{}?token={pairing_key}&pin={}", listen.port(), identity.fingerprint);
+    } else {
+        eprintln!("pairing: peervps://{host_part}:{}?token={pairing_key}", listen.port());
+        eprintln!("(loopback only: pass --tls to reach this node from a phone; the link pins the certificate)");
+    }
+    let serving: std::pin::Pin<Box<dyn std::future::Future<Output = std::io::Result<()>> + Send>> = if tls {
+        let identity = peervps_core::host::TlsIdentity::load_or_create(&data.join("tls"))?;
+        let config = axum_server::tls_rustls::RustlsConfig::from_pem(
+            identity.cert_pem.into_bytes(),
+            identity.key_pem.into_bytes(),
+        )
+        .await?;
+        Box::pin(axum_server::bind_rustls(listen, config).serve(app.into_make_service()))
+    } else {
+        let listener = tokio::net::TcpListener::bind(listen).await?;
+        Box::pin(async move { axum::serve(listener, app).await })
+    };
+    // Keep the API key line last: scripts read stderr up to it and may close
+    // the pipe, and a write to a closed stderr would abort the process.
+    eprintln!("demo renter API key: {key}");
     tokio::select! {
-        r = peervps_core::api::serve(node.clone(), listen) => r?,
+        r = serving => r?,
         _ = tokio::signal::ctrl_c() => eprintln!("shutting down"),
     }
     // Guests run as separate processes; stop them rather than leave them behind.
