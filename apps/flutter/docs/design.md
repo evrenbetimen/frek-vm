@@ -110,11 +110,20 @@ peervps serve --listen 0.0.0.0:7070 --tls
   ```
 
   The app parses the link, stores URL + token + pin, and pins the certificate:
-  `HttpClient.badCertificateCallback` accepts exactly the certificate whose DER
-  SHA-256 matches `pin`, and rejects everything else. A self-signed certificate
-  is therefore safe here — the pairing link is the trust anchor, not a CA.
+  the HTTP client for that connection is built on a `SecurityContext` with no
+  trusted roots, so every handshake reaches `badCertificateCallback`, which
+  accepts exactly the certificate whose DER SHA-256 matches `pin` and rejects
+  everything else. Public roots are dropped on purpose — with them, a valid
+  certificate for the same host (or a trusted interception proxy) would pass
+  normal validation, never reach the callback, and receive the bearer token.
+  The pairing link is the trust anchor, not a CA.
+* **No fixed demo credential on a served node.** The public `pvps_demo_key`
+  that `Node::demo` registers is revoked before the router is mounted, so a
+  served node answers only to the keys it printed for this run.
 * **Restarting the node invalidates the pairing token.** Pair again; that is the
-  point of a short-lived credential.
+  point of a short-lived credential. The app proves the token against
+  `/v1/account` before it enters the dashboard, so a dead key lands back on the
+  pairing screen instead of a dashboard whose requests all 401.
 * The pairing link is printed on stderr. Treat it like a password; it grants the
   renter account's API surface on that node.
 

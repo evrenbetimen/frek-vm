@@ -445,7 +445,8 @@ class _ConsoleViewState extends State<ConsoleView> {
                             color: instance.running ? Palette.muted : Palette.faint,
                           ),
                         ),
-                        if (!instance.terminated) _AccessLine(instance: instance),
+                        if (!instance.terminated)
+                          _AccessLine(key: ValueKey(instance.id), instance: instance),
                       ],
                     ),
                   ),
@@ -612,7 +613,7 @@ class _Picker<T> extends StatelessWidget {
 class _AccessLine extends StatefulWidget {
   final Instance instance;
 
-  const _AccessLine({required this.instance});
+  const _AccessLine({super.key, required this.instance});
 
   @override
   State<_AccessLine> createState() => _AccessLineState();
@@ -624,6 +625,9 @@ class _AccessLineState extends State<_AccessLine> {
   bool _copied = false;
   String? _error;
 
+  /// Bumped per fetch so a slow answer for a previous instance is dropped.
+  int _request = 0;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -632,10 +636,25 @@ class _AccessLineState extends State<_AccessLine> {
     _load();
   }
 
+  @override
+  void didUpdateWidget(_AccessLine old) {
+    super.didUpdateWidget(old);
+    // Access details belong to one guest: never reuse them for another, even
+    // if a caller forgets the key.
+    if (old.instance.id == widget.instance.id) return;
+    setState(() {
+      _access = null;
+      _loaded = false;
+    });
+    _load();
+  }
+
   Future<void> _load() async {
+    final request = ++_request;
     try {
       final access = await AppScope.read(context).api.access(widget.instance.id);
-      if (mounted) setState(() => _access = access);
+      if (!mounted || request != _request) return;
+      setState(() => _access = access);
     } on ApiException {
       // No access info (mock backend or the instance is gone).
     }

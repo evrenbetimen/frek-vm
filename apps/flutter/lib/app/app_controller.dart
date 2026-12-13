@@ -12,6 +12,7 @@ import '../core/settings.dart';
 class AppController extends ChangeNotifier {
   final AppCapabilities caps;
   final SettingsStore _store;
+  final NodeApi Function(ConnectionSettings settings) _open;
 
   NodeApi? _api;
   LiveController? _live;
@@ -24,8 +25,10 @@ class AppController extends ChangeNotifier {
   AppController({
     AppCapabilities? caps,
     SettingsStore? store,
+    NodeApi Function(ConnectionSettings settings)? open,
   })  : caps = caps ?? AppCapabilities.forPlatform(),
-        _store = store ?? SettingsStore();
+        _store = store ?? SettingsStore(),
+        _open = open ?? ApiClient.new;
 
   /// A controller that is already connected, for widget tests and previews.
   AppController.preview({
@@ -34,6 +37,7 @@ class AppController extends ChangeNotifier {
     required Health health,
     this.caps = AppCapabilities.desktop,
   })  : _store = SettingsStore(),
+        _open = ApiClient.new,
         _api = api,
         _settings = settings,
         _health = health,
@@ -63,9 +67,13 @@ class AppController extends ChangeNotifier {
     _connecting = true;
     _error = null;
     if (!silent) notifyListeners();
-    final api = ApiClient(settings);
+    final api = _open(settings);
     try {
       final health = await api.health();
+      // /v1/health does not authenticate, so prove the token against a protected
+      // route before the dashboard claims to be connected: a restarted node
+      // mints a new per-run key and the saved one is dead.
+      await api.account();
       _live?.dispose();
       _live = LiveController(api)..start();
       _api = api;
@@ -76,7 +84,13 @@ class AppController extends ChangeNotifier {
       notifyListeners();
       return true;
     } on ApiException catch (e) {
-      _error = e.toString();
+      final refused = e.status == 401 || e.code == 'unauthorized';
+      _error = refused ? 'pairing expired: this node wants a new key, pair it again' : e.toString();
+      if (refused) {
+        // The address stays in the form so it can be reused, but the dead token
+        // is dropped from disk so the next launch starts on pairing.
+        await _store.clear();
+      }
       _connecting = false;
       if (!silent) notifyListeners();
       return false;

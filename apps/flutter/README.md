@@ -28,8 +28,9 @@ flutter run -d macos        # or -d windows / -d linux
 ```
 
 On first launch the app opens on the pairing screen. For a local node, use
-`http://127.0.0.1:7070` and the API key the node printed (the demo key is
-`pvps_demo_key`).
+`http://127.0.0.1:7070` and the per-run key `peervps serve` printed on its last
+line (a served node has no fixed demo key: the public one is revoked at
+startup).
 
 To reach the node from a phone, serve it with TLS and paste the printed pairing
 link into the app:

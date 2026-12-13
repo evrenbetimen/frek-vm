@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../core/theme.dart';
@@ -187,7 +188,11 @@ class _SparkPainter extends CustomPainter {
   final double? maxValue;
   final Color color;
 
-  _SparkPainter(this.values, this.maxValue, this.color);
+  /// The live history lists are appended to in place, so the painter keeps its
+  /// own snapshot; comparing two references to the same growing list would
+  /// always say "nothing changed" and leave the graph frozen.
+  _SparkPainter(List<double> values, this.maxValue, this.color)
+      : values = List<double>.of(values, growable: false);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -231,7 +236,8 @@ class _SparkPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_SparkPainter old) => old.values != values || old.maxValue != maxValue;
+  bool shouldRepaint(_SparkPainter old) =>
+      old.maxValue != maxValue || old.color != color || !listEquals(old.values, values);
 }
 
 class LabeledSlider extends StatelessWidget {
