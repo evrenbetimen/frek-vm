@@ -508,7 +508,7 @@ async fn serve(
     // the TLS session and the pinned fingerprint are the direct ones.
     if let Some(relay) = relay_dashboard {
         let identity = peervps_core::peer::Identity::load_or_create(&data.join("node.key"))?;
-        let forward_to = SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), listen.port());
+        let forward_to = peervps_core::host::relay_forward_addr(listen);
         let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
         tokio::spawn(peervps_core::peer::relay::dashboard_tunnel(
             relay.clone(),

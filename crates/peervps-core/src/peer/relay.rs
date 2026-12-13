@@ -129,13 +129,29 @@ pub async fn serve(addr: SocketAddr, identity: Identity) -> Result<(SocketAddr, 
 
 async fn handle(stream: TcpStream, key: &StaticKeypair, state: Arc<Mutex<State>>) -> Result<()> {
     // A dashboard client opens with a plaintext preamble; a peer opens with a
-    // Noise handshake. Peeking costs nothing and keeps the two paths apart.
+    // Noise handshake. TCP does not preserve the client's write boundaries, so
+    // wait while the bytes that arrived could still become the preamble, and
+    // only then decide — a short peek is not evidence of a peer.
     let mut head = [0u8; DASHBOARD_PREAMBLE.len()];
-    let seen = tokio::time::timeout(ANSWER_WITHIN, stream.peek(&mut head))
-        .await
-        .map_err(|_| relay_error("no request".into()))??;
-    if head[..seen] == *DASHBOARD_PREAMBLE {
-        return dashboard_client(stream, state).await;
+    let started = tokio::time::Instant::now();
+    loop {
+        let seen = tokio::time::timeout(ANSWER_WITHIN, stream.peek(&mut head))
+            .await
+            .map_err(|_| relay_error("no request".into()))??;
+        if seen == 0 {
+            return Err(relay_error("closed before any request".into()));
+        }
+        let arrived = &head[..seen];
+        if arrived == DASHBOARD_PREAMBLE {
+            return dashboard_client(stream, state).await;
+        }
+        if !DASHBOARD_PREAMBLE.starts_with(arrived) {
+            break; // a peer, whose first bytes cannot be our preamble
+        }
+        if started.elapsed() > Duration::from_secs(5) {
+            return Err(relay_error("a request arrived too slowly to classify".into()));
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
     }
     let mut ch = tokio::time::timeout(ANSWER_WITHIN, Channel::accept(stream, key))
         .await
@@ -711,6 +727,31 @@ mod tests {
         stranger.write_all(b"dashboard pv-0000000000000000\n").await.expect("preamble");
         let refusal = line(&mut stranger).await;
         assert!(String::from_utf8_lossy(&refusal).starts_with("error "), "{refusal:?}");
+        tunnel.abort();
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_fragmented_routing_line_is_still_a_dashboard_client() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let (addr, server) =
+            serve("127.0.0.1:0".parse().expect("addr"), Identity::generate().expect("relay")).await.expect("relay");
+        let relay = addr.to_string();
+        let node = Identity::generate().expect("node");
+        let https = fake_https().await;
+
+        let (ready_tx, ready_rx) = oneshot::channel();
+        let tunnel = tokio::spawn(dashboard_tunnel(relay.clone(), node.keypair.clone(), https, Some(ready_tx)));
+        let id = tokio::time::timeout(Duration::from_secs(5), ready_rx).await.expect("registered").expect("id");
+
+        // The preamble arrives in pieces; TCP is allowed to do this.
+        let mut client = TcpStream::connect(&relay).await.expect("dial relay");
+        client.write_all(b"dash").await.expect("first fragment");
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        client.write_all(format!("board {id}\nhello").as_bytes()).await.expect("rest");
+        let mut back = [0u8; 5];
+        client.read_exact(&mut back).await.expect("spliced");
+        assert_eq!(&back, b"TLSHI", "a split preamble must not fall into the peer path");
         tunnel.abort();
         server.abort();
     }
