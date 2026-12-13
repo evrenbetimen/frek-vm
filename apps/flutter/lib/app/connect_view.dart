@@ -33,10 +33,7 @@ class _ConnectViewState extends State<ConnectView> {
     if (!_prefilled) {
       _prefilled = true;
       if (saved == null) {
-        if (controller.caps.host) {
-          _url.text = 'http://127.0.0.1:7070';
-          _token.text = 'pvps_demo_key';
-        }
+        if (controller.caps.host) _url.text = 'http://127.0.0.1:7070';
         return;
       }
     }
@@ -185,8 +182,8 @@ class _ConnectViewState extends State<ConnectView> {
                           Expanded(
                             child: Text(
                               desktop
-                                  ? 'Local node: run `peervps serve` in the repository root.'
-                                  : 'Start a node with `peervps serve --tls --listen 0.0.0.0:7070`.',
+                                  ? 'Local node: `peervps serve` prints the key for this run.'
+                                  : 'Pair with the link `peervps serve --tls` prints.',
                               style: const TextStyle(fontSize: 10.5, color: Palette.faint),
                             ),
                           ),

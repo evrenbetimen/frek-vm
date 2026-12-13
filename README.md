@@ -229,8 +229,8 @@ pnpm tauri dev                               # desktop app (Host / Console / Wal
 pnpm tauri build --bundles dmg               # macOS: Frek VM.dmg in target/release/bundle/dmg
 pnpm dev                                     # UI only, in a browser, against mock data
 
-cargo run -p peervps-cli -- serve            # headless node on 127.0.0.1:7070 (prints a demo API key)
-export PEERVPS_API_KEY=pvps_demo_key
+cargo run -p peervps-cli -- serve            # headless node on 127.0.0.1:7070, prints a key for this run
+export PEERVPS_API_KEY=pvps_…                 # the "demo renter API key" line serve printed
 cargo run -p peervps-cli -- offers --min-vram-mib 10000 --max-price-per-hour 50
 cargo run -p peervps-cli -- deploy fra-cpu-1 --vcpus 2 --mem-mib 4096
 cargo run -p peervps-cli -- scale <instance-id> 0

@@ -46,7 +46,7 @@ enum Cmd {
         #[arg(long)]
         tls: bool,
         #[command(flatten)]
-        hv: HypervisorArgs,
+        hv: Box<HypervisorArgs>,
         #[command(flatten)]
         peer: Box<PeerArgs>,
     },
@@ -334,7 +334,9 @@ async fn main() -> Result<()> {
     let client = Client { http: reqwest::Client::new(), base: cli.api.trim_end_matches('/').to_owned(), key: cli.key };
 
     let out = match cli.cmd {
-        Cmd::Serve { listen, db, data_dir, tls, hv, peer } => return serve(listen, db, data_dir, tls, hv, *peer).await,
+        Cmd::Serve { listen, db, data_dir, tls, hv, peer } => {
+            return serve(listen, db, data_dir, tls, *hv, *peer).await;
+        }
         Cmd::Relay { listen, state_dir } => return relay(listen, state_dir).await,
         Cmd::Offers { min_vram_mib, max_price_per_hour, min_sla_pct, accelerator, sort } => {
             let mut q: Vec<(&str, String)> = vec![("sort", sort)];
@@ -445,7 +447,12 @@ async fn serve(
         Some(path) => Store::open(&path).with_context(|| format!("open {}", path.display()))?,
         None => Store::in_memory()?,
     };
-    let (node, key) = Node::demo_with_hypervisor(store, hypervisor).await?;
+    let (node, demo_key) = Node::demo_with_hypervisor(store, hypervisor).await?;
+    // The demo key is published in the README, so it must never unlock a served
+    // node: retire it and hand out a per-run renter key instead. Only the
+    // printed key and pairing link work against this process.
+    node.revoke_api_key(&demo_key).await;
+    let key = node.mint_api_key("demo-agent").await;
     // Host mode first: it sets the default allocation and publishes this
     // machine's offer. Peering flags, when present, refine that budget after.
     let host = peervps_core::host::Host::new(node.clone(), images, "demo-agent".into(), None)?;
@@ -496,7 +503,8 @@ async fn serve(
         Box::pin(async move { axum::serve(listener, app).await })
     };
     // Keep the API key line last: scripts read stderr up to it and may close
-    // the pipe, and a write to a closed stderr would abort the process.
+    // the pipe, and a write to a closed stderr would abort the process. The key
+    // is minted for this run; the fixed demo key was revoked above.
     eprintln!("demo renter API key: {key}");
     tokio::select! {
         r = serving => r?,

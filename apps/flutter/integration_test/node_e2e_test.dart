@@ -17,7 +17,8 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   const base = String.fromEnvironment('PEERVPS_API', defaultValue: 'http://127.0.0.1:7070');
-  const token = String.fromEnvironment('PEERVPS_KEY', defaultValue: 'pvps_demo_key');
+  // Pass the key `peervps serve` printed: --dart-define=PEERVPS_KEY=pvps_…
+  const token = String.fromEnvironment('PEERVPS_KEY');
   const settings = ConnectionSettings(baseUrl: base, token: token);
 
   testWidgets('node lifecycle: deploy → console → scale to zero → terminate', (tester) async {

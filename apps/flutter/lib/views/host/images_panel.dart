@@ -67,20 +67,70 @@ class _ImagesPanelState extends State<ImagesPanel> {
     }
   }
 
+  /// A node on this machine reads the same disk the picker does. A remote node
+  /// does not: `/v1/images/import` takes a path on the *node*, so it is typed.
+  bool get _localNode {
+    final host = AppScope.read(context).settings?.origin.host;
+    return host == '127.0.0.1' || host == 'localhost' || host == '::1';
+  }
+
   Future<void> _import() async {
-    const typeGroup = XTypeGroup(label: 'Installer ISO or qcow2 disk', extensions: ['iso', 'qcow2', 'img']);
-    final api = AppScope.read(context).api;
-    final file = await openFile(acceptedTypeGroups: const [typeGroup]);
-    if (file == null || !mounted) return;
+    final path = _localNode ? await _pickFile() : await _askNodePath();
+    if (path == null || !mounted) return;
     setState(() => _busy = true);
     try {
-      await api.importImage(file.path);
+      await AppScope.read(context).api.importImage(path);
       await _refresh();
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.toString());
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<String?> _pickFile() async {
+    const typeGroup = XTypeGroup(label: 'Installer ISO or qcow2 disk', extensions: ['iso', 'qcow2', 'img']);
+    final file = await openFile(acceptedTypeGroups: const [typeGroup]);
+    return file?.path;
+  }
+
+  Future<String?> _askNodePath() async {
+    final controller = TextEditingController();
+    final path = await showDialog<String>(
+      context: context,
+      builder: (context) {
+        void submit() => Navigator.pop(context, controller.text.trim());
+        return AlertDialog(
+          backgroundColor: Palette.panel,
+          title: const Text('Import from the node'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'This node runs on another machine, so the file has to be on that '
+                'machine already. Give the path as the node sees it.',
+                style: TextStyle(fontSize: 11.5, color: Palette.muted),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: controller,
+                autofocus: true,
+                style: const TextStyle(fontFamily: 'Menlo', fontSize: 12),
+                decoration: const InputDecoration(hintText: '/srv/images/windows.iso'),
+                onSubmitted: (_) => submit(),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+            TextButton(onPressed: submit, child: const Text('Import')),
+          ],
+        );
+      },
+    );
+    controller.dispose();
+    return path == null || path.isEmpty ? null : path;
   }
 
   @override
@@ -107,7 +157,11 @@ class _ImagesPanelState extends State<ImagesPanel> {
     return Panel(
       title: 'Guest images',
       trailing: widget.canImport
-          ? AppButton('Add ISO or disk…', compact: true, onPressed: _busy ? null : _import)
+          ? AppButton(
+              _localNode ? 'Add ISO or disk…' : 'Import node path…',
+              compact: true,
+              onPressed: _busy ? null : _import,
+            )
           : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

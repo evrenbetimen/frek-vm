@@ -77,15 +77,27 @@ class ApiClient implements NodeApi {
   /// How long a normal request may take before it is reported as unreachable.
   static const Duration timeout = Duration(seconds: 20);
 
+  /// Lifecycle calls wait on the node (a snapshot migration alone is allowed
+  /// ten minutes), so they need a deadline of their own.
+  static const Duration lifecycleTimeout = Duration(minutes: 11);
+
   ApiClient._(this.settings, this._client);
 
   factory ApiClient(ConnectionSettings settings, {http.Client? client}) {
     return ApiClient._(settings, client ?? _pinnedClient(settings.pin));
   }
 
+  /// A client that trusts exactly one certificate when the pairing link pins a
+  /// fingerprint. The default roots are dropped for that client: with them, a
+  /// publicly trusted certificate for the same host would pass normal
+  /// validation, never reach [HttpClient.badCertificateCallback], and receive
+  /// the bearer token — the pin would be moot.
   static http.Client _pinnedClient(String? pin) {
-    final inner = HttpClient()..connectionTimeout = timeout;
-    if (pin != null && pin.isNotEmpty) {
+    final pinned = pin != null && pin.isNotEmpty;
+    final inner = HttpClient(
+      context: pinned ? SecurityContext(withTrustedRoots: false) : SecurityContext.defaultContext,
+    )..connectionTimeout = timeout;
+    if (pinned) {
       final expected = pin.toLowerCase();
       inner.badCertificateCallback = (cert, host, port) {
         final actual = 'sha256:${sha256.convert(cert.der).toString()}';
@@ -102,7 +114,13 @@ class ApiClient implements NodeApi {
 
   Uri _uri(String path, [Map<String, String>? query]) => settings.endpoint(path, query);
 
-  Future<Object?> _send(String method, String path, {Map<String, String>? query, Object? body}) async {
+  Future<Object?> _send(
+    String method,
+    String path, {
+    Map<String, String>? query,
+    Object? body,
+    Duration deadline = timeout,
+  }) async {
     final request = http.Request(method, _uri(path, query))..headers.addAll(_headers);
     if (body != null) {
       request.headers['content-type'] = 'application/json';
@@ -110,7 +128,7 @@ class ApiClient implements NodeApi {
     }
     http.Response response;
     try {
-      final streamed = await _client.send(request).timeout(timeout);
+      final streamed = await _client.send(request).timeout(deadline);
       response = await http.Response.fromStream(streamed);
     } on TimeoutException {
       throw const ApiException('timeout', 'the node did not answer in time');
@@ -187,20 +205,28 @@ class ApiClient implements NodeApi {
   }
 
   @override
-  Future<Instance> deploy(String offerId, VmSpec spec) async => Instance.fromJson(
-      _map(await _send('POST', '/v1/instances', body: {'offerId': offerId, 'spec': spec.toJson()})));
+  Future<Instance> deploy(String offerId, VmSpec spec) async => Instance.fromJson(_map(await _send(
+        'POST',
+        '/v1/instances',
+        body: {'offerId': offerId, 'spec': spec.toJson()},
+        deadline: lifecycleTimeout,
+      )));
 
   @override
   Future<List<Instance>> instances() async =>
       _list(await _send('GET', '/v1/instances')).map(Instance.fromJson).toList(growable: false);
 
   @override
-  Future<Instance> scale(String id, int replicas) async =>
-      Instance.fromJson(_map(await _send('POST', '/v1/instances/$id/scale', body: {'replicas': replicas})));
+  Future<Instance> scale(String id, int replicas) async => Instance.fromJson(_map(await _send(
+        'POST',
+        '/v1/instances/$id/scale',
+        body: {'replicas': replicas},
+        deadline: lifecycleTimeout,
+      )));
 
   @override
   Future<Instance> terminate(String id) async =>
-      Instance.fromJson(_map(await _send('DELETE', '/v1/instances/$id')));
+      Instance.fromJson(_map(await _send('DELETE', '/v1/instances/$id', deadline: lifecycleTimeout)));
 
   @override
   Future<AccountSummary> account() async => AccountSummary.fromJson(_map(await _send('GET', '/v1/account')));
@@ -234,7 +260,12 @@ class ApiClient implements NodeApi {
 
   @override
   Future<String> importImage(String path) async {
-    final json = _map(await _send('POST', '/v1/images/import', body: {'path': path}));
+    final json = _map(await _send(
+      'POST',
+      '/v1/images/import',
+      body: {'path': path},
+      deadline: lifecycleTimeout,
+    ));
     return json['importing'] as String? ?? '';
   }
 
