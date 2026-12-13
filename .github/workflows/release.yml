@@ -1,7 +1,7 @@
 name: Release
 
-# Builds the desktop installers and the `peervps` CLI for Linux, macOS and Windows
-# and publishes them as a GitHub Release.
+# Builds the `peervps` CLI and the Frek VM client for Linux, macOS and Windows
+# (plus the Android APK) and publishes them as a GitHub Release.
 #
 # Trigger it either by pushing a tag (`git tag v0.1.0 && git push origin v0.1.0`)
 # or from the Actions tab ("Run workflow" with a tag name); the second form
@@ -27,6 +27,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  FLUTTER_VERSION: "3.38.5"
   TAG: ${{ inputs.tag || (github.event_name == 'pull_request' && 'v0.0.0-dryrun') || github.ref_name }}
 
 jobs:
@@ -34,15 +35,15 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Tag matches the version in Cargo.toml, package.json and tauri.conf.json
+      - name: Tag matches the version in Cargo.toml and the Flutter client
         if: github.event_name != 'pull_request'
         run: |
           want="${TAG#v}"
           cargo=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          npm=$(jq -r .version apps/desktop/package.json)
-          tauri=$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)
-          echo "tag=$want cargo=$cargo npm=$npm tauri=$tauri"
-          test "$want" = "$cargo" && test "$want" = "$npm" && test "$want" = "$tauri"
+          # pubspec carries a build number after `+`; only the version is compared.
+          flutter=$(sed -n 's/^version: \(.*\)+.*/\1/p' apps/flutter/pubspec.yaml)
+          echo "tag=$want cargo=$cargo flutter=$flutter"
+          test "$want" = "$cargo" && test "$want" = "$flutter"
 
   build:
     needs: version
@@ -53,38 +54,25 @@ jobs:
           - name: linux-x64
             os: ubuntu-22.04 # oldest supported glibc, so the binaries run on more distros
             target: x86_64-unknown-linux-gnu
-            bundles: deb,appimage
           - name: macos-universal
             os: macos-15
-            target: universal-apple-darwin # Apple silicon + Intel in one .dmg
-            bundles: dmg
+            target: universal-apple-darwin # Apple silicon + Intel in one archive
           - name: windows-x64
             os: windows-2025
             target: x86_64-pc-windows-msvc
-            bundles: nsis
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: .
     steps:
       - uses: actions/checkout@v4
-      - name: Tauri system libraries
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libappindicator3-dev librsvg2-dev libssl-dev patchelf xdg-utils
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-${{ matrix.target }}
-
-      - name: Desktop app
-        run: pnpm tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
 
       - name: CLI
         shell: bash
@@ -112,13 +100,76 @@ jobs:
             tar czf "dist/$name.tar.gz" "$name"
           fi
 
-      - name: Collect installers
-        shell: bash
+      - name: unzip for the Flutter action
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install unzip -y --no-progress
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
         run: |
-          b=target/${{ matrix.target }}/release/bundle
-          find "$b" -maxdepth 2 -type f \( -name '*.deb' -o -name '*.AppImage' -o -name '*.dmg' -o -name '*-setup.exe' \) -exec cp {} dist/ \;
-          ls -l dist
-          test "$(ls dist | wc -l)" -ge 2
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev
+      # Gradle refuses to run the Android plugin on the runner's default JDK 11.
+      - uses: actions/setup-java@v4
+        if: runner.os == 'Linux'
+        with:
+          distribution: temurin
+          java-version: "21"
+      # Maven Central rate-limits shared runners (HTTP 429); a cached Gradle
+      # home is what keeps the APK step dependable.
+      - uses: gradle/actions/setup-gradle@v4
+        if: runner.os == 'Linux'
+
+      - name: Client (Linux, plus the Android APK)
+        if: runner.os == 'Linux'
+        working-directory: apps/flutter
+        run: |
+          flutter pub get
+          flutter build linux --release
+          tar czf "../../dist/frek-vm-${TAG}-linux-x64.tar.gz" -C build/linux/x64/release bundle
+          flutter build apk --release
+          cp build/app/outputs/flutter-apk/app-release.apk "../../dist/frek-vm-${TAG}-android.apk"
+
+      - name: Client (macOS)
+        if: runner.os == 'macOS'
+        working-directory: apps/flutter
+        run: |
+          flutter pub get
+          flutter build macos --release
+          # ditto keeps the bundle's symlinks and permissions intact.
+          ditto -c -k --sequesterRsrc --keepParent "build/macos/Build/Products/Release/Frek VM.app" \
+            "../../dist/frek-vm-${TAG}-macos-universal.zip"
+
+      - name: Client (Windows)
+        if: runner.os == 'Windows'
+        working-directory: apps/flutter
+        shell: pwsh
+        run: |
+          flutter pub get
+          flutter build windows --release
+          # Flutter links against the MSVC runtime but does not ship it, and the
+          # runner has Visual Studio installed, so a clean Windows machine would
+          # not start the app. Carry the redistributable DLLs in the archive.
+          $redist = $env:VCToolsRedistDir
+          if (-not $redist) {
+            $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+            $redist = Join-Path (& $vswhere -latest -products * -property installationPath) "VC\Redist\MSVC"
+          }
+          $crt = Get-ChildItem $redist -Recurse -Filter vcruntime140.dll |
+            Where-Object { $_.FullName -match '\\x64\\' } | Select-Object -First 1
+          if (-not $crt) { throw "MSVC runtime not found under $redist" }
+          Copy-Item (Join-Path $crt.DirectoryName '*.dll') "build/windows/x64/runner/Release/"
+          Get-ChildItem "build/windows/x64/runner/Release/*.dll" | ForEach-Object { $_.Name }
+          Compress-Archive -Path "build/windows/x64/runner/Release/*" `
+            -DestinationPath "../../dist/frek-vm-${env:TAG}-windows-x64.zip"
+          # Show what actually went in, so a missing runtime is a visible failure.
+          7z l "../../dist/frek-vm-${env:TAG}-windows-x64.zip" | Select-String -Pattern 'vcruntime140|msvcp140|peervps.exe'
 
       - uses: actions/upload-artifact@v4
         with:
@@ -149,16 +200,18 @@ jobs:
           cat > notes.md <<'EOF'
           ## Downloads
 
-          | System | Desktop app | Command line |
+          | System | Frek VM client | Command line |
           |---|---|---|
-          | Linux (x64) | `.AppImage` or `.deb` | `peervps-*-x86_64-unknown-linux-gnu.tar.gz` |
-          | macOS 12+ (Apple silicon and Intel) | `.dmg` | `peervps-*-universal-apple-darwin.tar.gz` |
-          | Windows 10/11 (x64) | `*-setup.exe` | `peervps-*-x86_64-pc-windows-msvc.zip` |
+          | Linux (x64) | `frek-vm-*-linux-x64.tar.gz` | `peervps-*-x86_64-unknown-linux-gnu.tar.gz` |
+          | macOS 12+ (Apple silicon and Intel) | `frek-vm-*-macos-universal.zip` | `peervps-*-universal-apple-darwin.tar.gz` |
+          | Windows 10/11 (x64) | `frek-vm-*-windows-x64.zip` | `peervps-*-x86_64-pc-windows-msvc.zip` |
+          | Android | `frek-vm-*-android.apk` | — |
 
           Local VMs need QEMU (`apt install qemu-system qemu-utils`, `brew install qemu`, or the
-          Windows installer from qemu.org). See the README's "Local VMs" section.
+          Windows installer from qemu.org). The client is a thin dashboard: start a node with
+          `peervps serve` and pair with the link it prints. See the README.
 
-          The installers are not code-signed yet: on macOS right-click the app and choose Open the
+          The builds are not code-signed yet: on macOS right-click the app and choose Open the
           first time; on Windows choose "More info" and then "Run anyway" in SmartScreen.
           Verify downloads against `SHA256SUMS`.
           EOF

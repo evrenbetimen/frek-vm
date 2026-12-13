@@ -1,12 +1,6 @@
 /target/
-node_modules/
-apps/desktop/dist/
-apps/desktop/src-tauri/gen/schemas/
 *.db
 *.db-shm
 *.db-wal
 .DS_Store
-apps/desktop/test-results/
-apps/desktop/playwright-report/
-apps/desktop/coverage/
 .firecracker/
