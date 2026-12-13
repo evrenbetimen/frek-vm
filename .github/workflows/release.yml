@@ -115,6 +115,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev
+      # Gradle refuses to run the Android plugin on the runner's default JDK 11.
+      - uses: actions/setup-java@v4
+        if: runner.os == 'Linux'
+        with:
+          distribution: temurin
+          java-version: "21"
 
       - name: Client (Linux, plus the Android APK)
         if: runner.os == 'Linux'
