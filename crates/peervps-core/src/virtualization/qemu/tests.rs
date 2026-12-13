@@ -166,6 +166,15 @@ fn passwords_are_random_and_unambiguous() {
 
 /// Real QEMU, blank disk, TCG: create → start → pause → snapshot → resume →
 /// destroy, then restore the snapshot into a fresh process.
+#[test]
+fn a_port_taken_after_allocation_is_retried_not_reported() {
+    // QEMU says this when another process grabbed one of its ports first.
+    assert!(super::port_conflict(
+        "qemu exited (exit status: 1): qemu-system-aarch64: -chardev socket,id=ser0,host=127.0.0.1,port=46055,server=on: Failed to find an available port: Address already in use"
+    ));
+    assert!(!super::port_conflict("qemu exited (exit status: 1): no bootable device"));
+}
+
 #[tokio::test]
 async fn lifecycle_against_real_qemu() {
     let root = std::env::temp_dir().join(format!("pvq-{}", uuid::Uuid::new_v4().simple()));

@@ -174,6 +174,20 @@ open to it, and gets a third invite, `pv-…@relay://host:7073`, that works from
 joins the two connections: the machines run their own end-to-end Noise handshake through it, so it sees
 ciphertext and cannot pose as either of them (it does see who connects to whom, and how much).
 
+**Relayed dashboard (the phone client behind CGNAT).** The same relay also carries a node's dashboard:
+`serve --tls --relay-dashboard relay.example.com:7073` keeps one outbound connection to the relay, registers
+this node's HTTPS API there under the node key, and prints a link that names the node at the relay:
+
+```
+relay pairing: peervps://relay.example.com:7073/pv-1a2b3c4d5e6f7a8b?token=pvps_…&pin=sha256:…
+```
+
+The client asks the relay for that node id with a one-line preamble, then runs TLS through the spliced
+stream against the node itself, pinning the fingerprint from the link. The relay never sees plaintext, cannot
+read the bearer token, and cannot pose as the node; it can only refuse to carry the connection. A
+registration lives only as long as the node's connection to the relay, so an unplugged node stops being
+reachable there immediately.
+
 The image must be installed on the host (pull or import it there). Renting is paid from the renter's
 wallet: its node keeps ten minutes of its rentals on each host paid ahead (topping up when five are left),
 the host bills that balance per second like any renter, and its owner earns it less the platform fee. When
